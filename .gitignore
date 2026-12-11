@@ -1,0 +1,55 @@
+# Sistemas operativos
+Thumbs.db
+desktop.ini
+.DS_Store
+*.swp
+*.swo
+*~
+
+# IDEs y editores
+.vscode/
+.idea/
+*.sublime-*
+
+# Python / Raspberry Pi
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# MikroC PRO for dsPIC (artefactos temporales de compilación)
+*.dci
+*.asm
+*.lst
+*.dic
+*.log
+*.cp
+*.ini
+*.dbg
+*.bmk
+*.brk
+*.dlt
+*.mcl
+*.dct
+*.mcpds_callertable.txt
+*.user.dic
+*.hex
+*.cof
+
+# MPLAB X / IPE (si se usa para depuración/grabación)
+build/
+dist/
+.generated_files/
+nbproject/private/
+
+# Datos masivos / volcados temporales locales
+*.bin
+*.raw
+*.dat
+!data/raw_samples/.gitkeep
+!data/evidence/.gitkeep
