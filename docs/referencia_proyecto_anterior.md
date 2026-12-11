@@ -71,7 +71,17 @@ Para consultar el historial completo de pruebas de `RSA-PPP-2026-11` en [`ppp-20
 
 ## 📦 Elementos Migrados al Repositorio Actual
 
-> *(Sección por completar una vez que se realice la selección curada de archivos base y material de referencia por fase).*
+Para arrancar de forma ordenada sin duplicar esfuerzos ni arrastrar código de pruebas preliminares:
+
+1. **Línea base activa migrada desde `ppp-2026-11-shm-nodos-sensores`:**
+   * `firmware/concentrador/`: `Concentrador.c`, `Concentrador.cfg`, `Concentrador.mcpds`.
+   * `firmware/nodo_sensor/`: `Main_SD.c`, `Nodo.cfg`, `Nodo.mcpds`.
+   * `firmware/drivers/`: `rs485.c`, `ADXL355_SPI.c/.h`, `sdcard.c/.h` *(copia UTF-8 limpia unificada)*, `spiSD.c/.h`.
+   * `python/`: `requirements.txt` y `python/scripts/fase6_completo.py` (decodificador de 512 B + `CRC16` + co-localización).
+   * `docs/troubleshooting/troubleshooting.md`: bitácora base de incidencias resueltas.
+2. **Documentación de hardware y referencias curadas desde `SaludEstructuralCS` (solo lectura):**
+   * `docs/hardware/`: `GPIO.png`, `MasterV1.4.pdf`, `Nodo.pdf`.
+   * `docs/referencia_legacy/`: `protocolo_referencia.md` *(versión auditada contra código real, reemplazando `Protocolo.docx`)*, `README.md`, `firmware/` (`Master.c`, `NodoAcelerometro.c`) y `software_rpi_c/` (`Muestrear.c`, `SincronizarTiempoSistema.c`, `LeerAceleracion_V40.c`).
 
 ---
 

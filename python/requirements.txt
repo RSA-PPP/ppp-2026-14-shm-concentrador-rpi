@@ -1,0 +1,6 @@
+numpy>=1.24.0
+scipy>=1.10.0
+matplotlib>=3.7.0
+# En Raspberry Pi OS (instalar preferentemente via apt o pip en entorno RPi):
+# sudo apt install -y python3-spidev python3-libgpiod
+
