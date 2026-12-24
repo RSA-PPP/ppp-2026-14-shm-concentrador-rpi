@@ -117,10 +117,34 @@ unsigned char *ptrnumDatosRS485;
 
 unsigned short banInicioMuestreo;
 
+//////////////////////////////////////////////  SPI1 esclavo (Fase 1)  //////////////////////////////////////////////////////
+#define SPI_LEN      8
+#define SPI_INI      0xAA
+#define SPI_FIN      0x55
+#define CMD_ESTADO   0x01
+#define CMD_TIMESTMP 0x02
+#define CMD_ECO      0x03
+#define CMD_ERROR    0xFF
+#define FW_FASE1     0x01
+
+#define ST_RX        0     /* recibiendo solicitud          */
+#define ST_PROC      1     /* solicitud lista para procesar */
+#define ST_TX        2     /* entregando respuesta          */
+
+volatile unsigned char spiEstado = ST_RX;
+volatile unsigned char spiIdx = 0;
+volatile unsigned char spiRx[SPI_LEN];
+volatile unsigned char spiTx[SPI_LEN];
+volatile unsigned int  spiTramasOk = 0;
+volatile unsigned char spiErrores = 0;
+
 /////////////////////////////////////////////////////////  Declaracion de funciones  ///////////////////////////////////////////
 void ConfiguracionPrincipal();
 void InterrupcionP1(unsigned short funcionSPI, unsigned short subFuncionSPI, unsigned int numBytesSPI);
 void CambiarEstadoBandera(unsigned short bandera, unsigned short estado);
+void SPI_Fase1_Init();
+void SPI_Fase1_Tarea();
+void EsperarAtendiendoSPI(unsigned int ms);
 
 // Funciones definidas en rs485.c (archivo separado del proyecto)
 extern void EnviarTramaRS485(unsigned short puerto, unsigned short direccion, unsigned short funcion, unsigned int numDatos, unsigned char *payload);
@@ -155,7 +179,7 @@ void main() {
      MSRS485 = 1;       // MAX485 en transmision permanente: el bus reposa manejado en nivel alto
                         // (el Concentrador es el unico transmisor; ver RS485_MANTENER_DE_ALTO en rs485.c)
 
-     SPI1BUF = 0x00;
+     SPI_Fase1_Init();
 
      // Todo configurado: ahora si se habilitan las interrupciones globales y se arranca la base de tiempo.
      INTCON2.GIE = 1;
@@ -195,7 +219,7 @@ void main() {
      for (kInicio = 0; kInicio < (RETARDO_INICIO_S * 4); kInicio++){
           asm CLRWDT;
           INT_SINC = ~INT_SINC;
-          Delay_ms(250);
+          EsperarAtendiendoSPI(250);
      }
 #endif
      T3CON.TON = 1;     // Inicia temporizador de sincronismo
@@ -221,9 +245,10 @@ void main() {
 #if NUM_PULSOS_TREN > 0
           else if (T3CON.TON == 0){                // Tren terminado: D5 parpadea lento (250 ms)
                INT_SINC = ~INT_SINC;
-               Delay_ms(250);
+               EsperarAtendiendoSPI(250);
           }
 #endif
+          SPI_Fase1_Tarea();
      }
 #endif
 }
@@ -281,7 +306,7 @@ void ConfiguracionPrincipal(){
      TMR3 = 0;
      T3IF_bit = 0;
      PR3 = 624;
-     IPC2bits.T3IP = 0x02;
+     IPC2bits.T3IP = 0x05;      // Por encima de SPI1 (3): el sincronismo tiene prioridad
      T3IE_bit = 1;
 
      Delay_ms(100);
@@ -318,12 +343,131 @@ void CambiarEstadoBandera(unsigned short bandera, unsigned short estado){
      }
 }
 
+/* Llamar DESPUES de la inicializacion SPI1 existente (no cambia pines ni SSEN) */
+void SPI_Fase1_Init() {
+    unsigned char basura;
+
+    SPI1IE_bit = 0;
+    SPI1STAT = SPI1STAT & 0x7FFF;               /* SPIEN = 0 */
+
+    /* Modo 3 esclavo, 8 bits: SMP=0, CKE=0, CKP=1, MSTEN=0, MODE16=0 */
+    SPI1CON1 = (SPI1CON1 & 0xF89F) | 0x0040;
+    SPI1CON2 = 0;                               /* sin buffer mejorado */
+
+    spiEstado = ST_RX;
+    spiIdx = 0;
+
+    SPI1STAT = SPI1STAT & 0xFFBF;               /* SPIROV = 0 */
+    SPI1STAT = SPI1STAT | 0x8000;               /* SPIEN = 1  */
+    basura = SPI1BUF;
+    SPI1BUF = 0x00;
+
+    IPC2 = (IPC2 & 0xF8FF) | 0x0300;            /* SPI1IP = 3 */
+    SPI1IF_bit = 0;
+    SPI1IE_bit = 1;
+}
+
+/* Llamar continuamente dentro del while(1) de main() */
+void SPI_Fase1_Tarea() {
+    unsigned char i, chk, cmd;
+    unsigned char d[4];
+    unsigned long ts;
+
+    if (spiEstado != ST_PROC) return;
+
+    chk = 0;
+    for (i = 1; i <= 5; i++) chk ^= spiRx[i];
+
+    /* Trama invalida: se descarta sin pulso (Python detecta el timeout) */
+    if (chk != spiRx[6] || spiRx[7] != SPI_FIN) {
+        spiErrores++;
+        SPI1BUF = 0x00;
+        spiEstado = ST_RX;
+        return;
+    }
+
+    cmd = spiRx[1];
+    for (i = 0; i < 4; i++) d[i] = 0;
+    spiTramasOk++;
+
+    if (cmd == CMD_ESTADO) {
+        d[0] = FW_FASE1;
+        d[1] = spiErrores;
+        d[2] = spiTramasOk & 0xFF;
+        d[3] = (spiTramasOk >> 8) & 0xFF;
+    } else if (cmd == CMD_TIMESTMP) {
+        /* lectura coherente de 32 bits sin deshabilitar interrupciones */
+        do {
+            ts = timestamp_global;
+        } while (ts != timestamp_global);
+        d[0] = ts & 0xFF;
+        d[1] = (ts >> 8) & 0xFF;
+        d[2] = (ts >> 16) & 0xFF;
+        d[3] = (ts >> 24) & 0xFF;
+    } else if (cmd == CMD_ECO) {
+        for (i = 0; i < 4; i++) d[i] = spiRx[i + 2];
+    } else {
+        cmd = CMD_ERROR;
+    }
+
+    spiTx[0] = SPI_INI;
+    spiTx[1] = cmd | 0x80;                      /* bit 7 = respuesta */
+    for (i = 0; i < 4; i++) spiTx[i + 2] = d[i];
+    chk = 0;
+    for (i = 1; i <= 5; i++) chk ^= spiTx[i];
+    spiTx[6] = chk;
+    spiTx[7] = SPI_FIN;
+
+    spiIdx = 0;
+    spiEstado = ST_TX;
+    SPI1BUF = spiTx[0];                         /* primero cargar...  */
+    banRespuestaPi = 1;
+    InterrupcionP1(cmd, 0, SPI_LEN);            /* ...luego avisar RPi */
+}
+
+/* Espera sin dejar de atender a la Raspberry */
+void EsperarAtendiendoSPI(unsigned int ms) {
+    unsigned int k;
+    for (k = 0; k < ms; k++) {
+        asm CLRWDT;
+        SPI_Fase1_Tarea();
+        Delay_ms(1);
+    }
+}
+
 //////////////////////////////////////////////////////////////  INTERRUPCIONES  /////////////////////////////////////////////////
 
-void spi_1() org  IVT_ADDR_SPI1INTERRUPT {
-     // Logica de la Raspberry sin cambios (provisional)
-     SPI1IF_bit = 0;
-     bufferSPI = SPI1BUF;
+/* ISR corta: solo mueve un byte. Sin retardos ni calculos. */
+void spi_1() org IVT_ADDR_SPI1INTERRUPT {
+    unsigned char dato;
+
+    SPI1IF_bit = 0;
+    dato = SPI1BUF;
+    SPI1STAT = SPI1STAT & 0xFFBF;               /* limpia overflow */
+
+    if (spiEstado == ST_RX) {
+        if (spiIdx == 0 && dato != SPI_INI) {   /* espera cabecera */
+            SPI1BUF = 0x00;
+            return;
+        }
+        spiRx[spiIdx] = dato;
+        spiIdx++;
+        if (spiIdx >= SPI_LEN) {
+            spiIdx = 0;
+            spiEstado = ST_PROC;                /* main carga spiTx[0] */
+        } else {
+            SPI1BUF = 0x00;
+        }
+    } else if (spiEstado == ST_TX) {
+        spiIdx++;
+        if (spiIdx < SPI_LEN) {
+            SPI1BUF = spiTx[spiIdx];
+        } else {
+            spiIdx = 0;
+            spiEstado = ST_RX;
+            SPI1BUF = 0x00;
+        }
+    }
 }
 
 //*****************************************************************************************************************************
