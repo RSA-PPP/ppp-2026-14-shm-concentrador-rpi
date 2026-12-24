@@ -1,0 +1,5 @@
+FW=1 errores=0 tramas=2017
+
+Transacciones: 1000  fallos: 0  flancos RP1: 1000
+Tiempo: 3.07 s (3.07 ms/trama)  timestamp_global: 112500
+RESULTADO: APROBADO
